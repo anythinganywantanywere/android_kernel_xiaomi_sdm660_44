@@ -497,6 +497,17 @@ config TCP_CONG_CUBIC
 	among other techniques.
 	See http://www.csc.ncsu.edu/faculty/rhee/export/bitcp/cubic-paper.pdf
 
+config TCP_CONG_BBR
+	tristate "BBR TCP"
+	default y
+	---help---
+	BBR (Bottleneck Bandwidth and RTT) TCP congestion control aims to
+	maximize network utilization and minimize queues. It builds an explicit
+	model of the network path by measuring the bottleneck bandwidth and
+	round-trip propagation time. BBR also implements a pacing mechanism
+	and adjusts its pacing rate to match the bottleneck bandwidth.
+	See https://datatracker.ietf.org/doc/html/draft-cardwell-iccrg-bbr-congestion-control
+
 config TCP_CONG_WESTWOOD
 	tristate "TCP Westwood+"
 	default m
@@ -668,6 +679,9 @@ choice
 	config DEFAULT_VENO
 		bool "Veno" if TCP_CONG_VENO=y
 
+
+	config DEFAULT_BBR
+		bool "Bbr" if TCP_CONG_BBR=y
 	config DEFAULT_WESTWOOD
 		bool "Westwood" if TCP_CONG_WESTWOOD=y
 
@@ -700,6 +714,7 @@ config DEFAULT_TCP_CONG
 	default "reno" if DEFAULT_RENO
 	default "dctcp" if DEFAULT_DCTCP
 	default "cdg" if DEFAULT_CDG
+	default "bbr" if DEFAULT_BBR
 	default "cubic"
 
 config TCP_MD5SIG
