@@ -9,22 +9,17 @@ KERNEL_DIR=$PWD
 BUILD_START=$(date +"%s")
 
 # Name and version of kernel
-KERNEL_NAME="Ice+-OSS"
-KERNEL_VERSION="Aqua"
+KERNEL_NAME="Amaya"
 
 # Device name
 if [[ "$*" =~ "a26x" ]]; then
     DEVICE="a26x"
-    export LOCALVERSION="_$KERNEL_VERSION"
 elif [[ "$*" =~ "lavender" ]]; then
     DEVICE="lavender"
-    export LOCALVERSION="_$KERNEL_VERSION"
 elif [[ "$*" =~ "tulip" ]]; then
     DEVICE="tulip"
-    export LOCALVERSION="_$KERNEL_VERSION"
 elif [[ "$*" =~ "whyred" ]]; then
     DEVICE="whyred"
-    export LOCALVERSION="_$KERNEL_VERSION"
 fi
 
 # Blob version
@@ -40,7 +35,7 @@ fi
 
 # Export localversion for OC variant
 if [[ "$*" =~ "oc" ]]; then
-    export LOCALVERSION="_$KERNEL_VERSION-OC"
+    export LOCALVERSION="-OC"
 fi
 
 # Setup environtment
@@ -49,8 +44,6 @@ export BOT_TOKEN
 export ARCH=arm64
 export SUBARCH=arm64
 export CLANG_PATH="$KERNEL_DIR/clang/bin:$CLANG_PATH"
-export KBUILD_BUILD_USER="Tiann"
-export KBUILD_BUILD_HOST="IcePrjkt"
 AK3_DIR=$KERNEL_DIR/ak3-$DEVICE
 KERNEL_IMG=$KERNEL_DIR/out/arch/arm64/boot/Image.gz
 ZIP_NAME="$KERNEL_NAME"_"$DEVICE""$LOCALVERSION"_"$CONFIGVERSION".zip
@@ -126,7 +119,7 @@ DIFF=$((BUILD_END - BUILD_START))
 # Push kernel to telegram
 push_document "$AK3_DIR/$ZIP_NAME" "
 <b>device :</b> <code>$DEVICE</code>
-<b>kernel version :</b> <code>$KERNEL_VERSION</code>
+<b>kernel version :</b> <code>$KERNEL_NAME</code>
 <b>blob version :</b> <code>$CONFIGVERSION</code>
 <b>md5 checksum :</b> <code>$(md5sum "$AK3_DIR/$ZIP_NAME" | cut -d' ' -f1)</code>
 <b>build time :</b> <code>$(("$DIFF" / 60)) minute, $(("$DIFF" % 60)) second</code>"
