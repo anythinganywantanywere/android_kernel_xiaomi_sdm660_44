@@ -536,11 +536,12 @@ static void cleanup_irq(struct spmi_pmic_arb *pa, u16 apid, int id)
 	writel_relaxed(irq_mask, pa->intr + pa->ver_ops->irq_clear(apid));
 }
 
-static void periph_interrupt(struct spmi_pmic_arb *pa, u16 apid, bool show)
+static int periph_interrupt(struct spmi_pmic_arb *pa, u16 apid, bool show)
 {
 	unsigned int irq;
 	u32 status;
 	int id;
+	int handled = 0;
 	u8 sid = (pa->apid_data[apid].ppid >> 8) & 0xF;
 	u8 per = pa->apid_data[apid].ppid & 0xFF;
 
@@ -567,15 +568,18 @@ static void periph_interrupt(struct spmi_pmic_arb *pa, u16 apid, bool show)
 				irq, sid, per, id, name);
 		} else {
 			generic_handle_irq(irq);
+			handled++;
 		}
 	}
+
+	return handled;
 }
 
 static bool __pmic_arb_chained_irq(struct spmi_pmic_arb *pa, bool show)
 {
 	int first = pa->min_apid >> 5;
 	int last = pa->max_apid >> 5;
-	u32 status, enable;
+	u32 status, enable, handled = 0;
 	int i, id, apid;
 	/* status based dispatch */
 	bool acc_valid = false;
@@ -599,7 +603,8 @@ static bool __pmic_arb_chained_irq(struct spmi_pmic_arb *pa, bool show)
 			enable = readl_relaxed(pa->intr +
 					pa->ver_ops->acc_enable(apid));
 			if (enable & SPMI_PIC_ACC_ENABLE_BIT)
-				periph_interrupt(pa, apid, show);
+				if (periph_interrupt(pa, apid, show) != 0)
+					handled++;
 		}
 	}
 
@@ -619,12 +624,13 @@ static bool __pmic_arb_chained_irq(struct spmi_pmic_arb *pa, bool show)
 					dev_dbg(&pa->spmic->dev,
 						"Dispatching IRQ for apid=%d status=%x\n",
 						i, irq_status);
-					periph_interrupt(pa, i, show);
+					if (periph_interrupt(pa, i, show) != 0)
+						handled++;
 				}
 			}
 		}
 	}
-	return true;
+	return handled != 0;
 }
 
 static bool pmic_arb_chained_irq(struct irq_desc *desc)
@@ -635,6 +641,8 @@ static bool pmic_arb_chained_irq(struct irq_desc *desc)
 
 	chained_irq_enter(chip, desc);
 	ret = __pmic_arb_chained_irq(pa, false);
+	if (!ret)
+		handle_bad_irq(desc);
 	chained_irq_exit(chip, desc);
 	return ret;
 }

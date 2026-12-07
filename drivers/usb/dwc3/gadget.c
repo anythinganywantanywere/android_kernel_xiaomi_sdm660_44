@@ -257,7 +257,8 @@ void dwc3_gadget_giveback(struct dwc3_ep *dep, struct dwc3_request *req,
 		} while(++i < req->request.num_mapped_sgs);
 		req->queued = false;
 	}
-	list_del(&req->list);
+	if (!list_empty(&req->list))
+		list_del_init(&req->list);
 	req->trb = NULL;
 
 	if (req->request.status == -EINPROGRESS)
@@ -840,6 +841,11 @@ static struct usb_request *dwc3_gadget_ep_alloc_request(struct usb_ep *ep,
 	req = kzalloc(sizeof(*req), gfp_flags);
 	if (!req)
 		return NULL;
+	/*
+	 * req->list is not a head, but we are initialising it here,
+	 * so that we can delete it later during freeing the request.
+	 */
+	INIT_LIST_HEAD(&req->list);
 
 	req->epnum	= dep->number;
 	req->dep	= dep;
@@ -854,6 +860,14 @@ static void dwc3_gadget_ep_free_request(struct usb_ep *ep,
 		struct usb_request *request)
 {
 	struct dwc3_request		*req = to_dwc3_request(request);
+	struct dwc3_ep			*dep = to_dwc3_ep(ep);
+	struct dwc3			*dwc = dep->dwc;
+
+	/* Remove the request from the list it was added to */
+	spin_lock(&dwc->lock);
+	if (!list_empty(&req->list))
+		list_del_init(&req->list);
+	spin_unlock(&dwc->lock);
 
 	trace_dwc3_free_request(req);
 	kfree(req);
@@ -1171,7 +1185,8 @@ static int __dwc3_gadget_kick_transfer(struct dwc3_ep *dep, u16 cmd_param,
 		 */
 		usb_gadget_unmap_request(&dwc->gadget, &req->request,
 				req->direction);
-		list_del(&req->list);
+		if (!list_empty(&req->list))
+			list_del_init(&req->list);
 		return ret;
 	}
 
