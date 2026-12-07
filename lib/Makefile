@@ -33,7 +33,6 @@ lib-$(CONFIG_SMP) += cpumask.o
 
 lib-y	+= kobject.o klist.o
 obj-y	+= lockref.o
-obj-y	+= win_minmax.o
 
 KASAN_SANITIZE_find_bit.o := n
 

@@ -59,27 +59,6 @@ int sysctl_tcp_limit_output_bytes __read_mostly = 262144;
  */
 int sysctl_tcp_tso_win_divisor __read_mostly = 3;
 
-/* Refresh the TCP timestamp (usec, 32-bit domain shared with
- * skb->skb_mstamp.stamp_us) and the nanosecond clock cache.
- * Backported from 4.19 for BBR delivery-rate sampling.
- */
-void tcp_mstamp_refresh(struct tcp_sock *tp)
-{
-	u64 val = tcp_clock_ns();
-
-	if (val > tp->tcp_clock_cache)
-		tp->tcp_clock_cache = val;
-
-	val = div_u64(val, NSEC_PER_USEC);
-	/* Keep tcp_mstamp in the same 32-bit usec domain as
-	 * skb->skb_mstamp.stamp_us so that rate-sample deltas
-	 * (tcp_stamp_us_delta) stay consistent across the wrap.
-	 * after() handles the wrap correctly for sub-2^31 us gaps.
-	 */
-	if (after((u32)val, (u32)tp->tcp_mstamp))
-		tp->tcp_mstamp = (u32)val;
-}
-
 /* By default, RFC2861 behavior.  */
 int sysctl_tcp_slow_start_after_idle __read_mostly = 1;
 
@@ -939,13 +918,11 @@ static int __tcp_transmit_skb(struct sock *sk, struct sk_buff *skb,
 	unsigned int tcp_options_size, tcp_header_size;
 	struct tcp_md5sig_key *md5;
 	struct tcphdr *th;
-	struct sk_buff *oskb = NULL;
 	int err;
 
 	BUG_ON(!skb || !tcp_skb_pcount(skb));
 
 	if (clone_it) {
-		oskb = skb;
 		skb_mstamp_get(&skb->skb_mstamp);
 
 		if (unlikely(skb_cloned(skb)))
@@ -1057,17 +1034,8 @@ static int __tcp_transmit_skb(struct sock *sk, struct sk_buff *skb,
 
 	err = icsk->icsk_af_ops->queue_xmit(sk, skb, &inet->cork.fl);
 
-	if (likely(err <= 0)) {
-		/* Snapshot delivery info on the write-queue skb (oskb),
-		 * which survives until ACKed; the transmitted clone is
-		 * owned by the qdisc/device after queue_xmit.
-		 */
-		if (oskb) {
-			tp->tcp_wstamp_ns = tcp_clock_ns();
-			tcp_rate_skb_sent(sk, oskb);
-		}
+	if (likely(err <= 0))
 		return err;
-	}
 
 	tcp_enter_cwr(sk);
 
@@ -1601,7 +1569,7 @@ static bool tcp_nagle_check(bool partial, const struct tcp_sock *tp,
 /* Return how many segs we'd like on a TSO packet,
  * to send one TSO packet per ms
  */
-u32 tcp_tso_autosize(const struct sock *sk, unsigned int mss_now)
+static u32 tcp_tso_autosize(const struct sock *sk, unsigned int mss_now)
 {
 	u32 bytes, segs;
 

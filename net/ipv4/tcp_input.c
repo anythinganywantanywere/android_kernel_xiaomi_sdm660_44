@@ -912,7 +912,6 @@ static void tcp_skb_mark_lost(struct tcp_sock *tp, struct sk_buff *skb)
 	if (!(TCP_SKB_CB(skb)->sacked & (TCPCB_LOST|TCPCB_SACKED_ACKED))) {
 		tcp_verify_retransmit_hint(tp, skb);
 
-		tp->lost += tcp_skb_pcount(skb);
 		tp->lost_out += tcp_skb_pcount(skb);
 		TCP_SKB_CB(skb)->sacked |= TCPCB_LOST;
 	}
@@ -923,7 +922,6 @@ void tcp_skb_mark_lost_uncond_verify(struct tcp_sock *tp, struct sk_buff *skb)
 	tcp_verify_retransmit_hint(tp, skb);
 
 	if (!(TCP_SKB_CB(skb)->sacked & (TCPCB_LOST|TCPCB_SACKED_ACKED))) {
-		tp->lost += tcp_skb_pcount(skb);
 		tp->lost_out += tcp_skb_pcount(skb);
 		TCP_SKB_CB(skb)->sacked |= TCPCB_LOST;
 	}
@@ -1104,7 +1102,6 @@ struct tcp_sacktag_state {
 	 */
 	struct skb_mstamp first_sackt;
 	struct skb_mstamp last_sackt;
-	struct rate_sample *rate;
 	int	flag;
 };
 
@@ -1562,7 +1559,6 @@ static struct sk_buff *tcp_sacktag_walk(struct sk_buff *skb, struct sock *sk,
 						dup_sack,
 						tcp_skb_pcount(skb),
 						&skb->skb_mstamp);
-			tcp_rate_skb_delivered(sk, skb, state->rate);
 
 			if (!before(TCP_SKB_CB(skb)->seq,
 				    tcp_highest_sack_seq(tp)))
@@ -3000,7 +2996,7 @@ static void tcp_update_rtt_min(struct sock *sk, u32 rtt_us)
 
 static inline bool tcp_ack_update_rtt(struct sock *sk, const int flag,
 				      long seq_rtt_us, long sack_rtt_us,
-				      long ca_rtt_us, struct rate_sample *rs)
+				      long ca_rtt_us)
 {
 	const struct tcp_sock *tp = tcp_sk(sk);
 
@@ -3022,9 +3018,6 @@ static inline bool tcp_ack_update_rtt(struct sock *sk, const int flag,
 	    flag & FLAG_ACKED)
 		seq_rtt_us = ca_rtt_us = jiffies_to_usecs(tcp_time_stamp -
 							  tp->rx_opt.rcv_tsecr);
-	/* RTT of last (S)ACKed packet (or -1); feeds BBR's min-RTT filter. */
-	if (rs)
-		rs->rtt_us = ca_rtt_us;
 	if (seq_rtt_us < 0)
 		return false;
 
@@ -3053,7 +3046,7 @@ void tcp_synack_rtt_meas(struct sock *sk, struct request_sock *req)
 		rtt_us = skb_mstamp_us_delta(&now, &tcp_rsk(req)->snt_synack);
 	}
 
-	tcp_ack_update_rtt(sk, FLAG_SYN_ACKED, rtt_us, -1L, rtt_us, NULL);
+	tcp_ack_update_rtt(sk, FLAG_SYN_ACKED, rtt_us, -1L, rtt_us);
 }
 
 
@@ -3063,30 +3056,6 @@ static void tcp_cong_avoid(struct sock *sk, u32 ack, u32 acked)
 
 	icsk->icsk_ca_ops->cong_avoid(sk, ack, acked);
 	tcp_sk(sk)->snd_cwnd_stamp = tcp_time_stamp;
-}
-
-/* Forward declaration (4.4 port): tcp_may_raise_cwnd() is defined below
- * tcp_cong_control() as static inline; without this the wrapper's call
- * is an implicit declaration. Signature matches the definition.
- */
-static inline bool tcp_may_raise_cwnd(const struct sock *sk, const int flag);
-
-/* Dispatch ACK processing to the congestion control: algorithms that
- * implement cong_control (BBR) get the delivery-rate sample; others
- * fall back to the classic cong_avoid path, preserving the
- * tcp_may_raise_cwnd() gate. Backported from 4.19.
- */
-static void tcp_cong_control(struct sock *sk, u32 ack, u32 acked_sacked,
-			     int flag, const struct rate_sample *rs)
-{
-	const struct inet_connection_sock *icsk = inet_csk(sk);
-
-	if (icsk->icsk_ca_ops->cong_control) {
-		icsk->icsk_ca_ops->cong_control(sk, rs);
-		return;
-	}
-	if (tcp_may_raise_cwnd(sk, flag))
-		tcp_cong_avoid(sk, ack, acked_sacked);
 }
 
 /* Restart timer after forward progress on connection.
@@ -3268,7 +3237,6 @@ static int tcp_clean_rtx_queue(struct sock *sk, int prior_fackets,
 		if (!fully_acked)
 			break;
 
-		tcp_rate_skb_delivered(sk, skb, sack->rate);
 		tcp_unlink_write_queue(skb, sk);
 		sk_wmem_free_skb(sk, skb);
 		if (unlikely(skb == tp->retransmit_skb_hint))
@@ -3294,7 +3262,7 @@ static int tcp_clean_rtx_queue(struct sock *sk, int prior_fackets,
 	}
 
 	rtt_update = tcp_ack_update_rtt(sk, flag, seq_rtt_us, sack_rtt_us,
-					ca_rtt_us, sack->rate);
+					ca_rtt_us);
 
 	if (flag & FLAG_ACKED) {
 		tcp_rearm_rto(sk);
@@ -3623,7 +3591,6 @@ static int tcp_ack(struct sock *sk, const struct sk_buff *skb, int flag)
 	struct inet_connection_sock *icsk = inet_csk(sk);
 	struct tcp_sock *tp = tcp_sk(sk);
 	struct tcp_sacktag_state sack_state;
-	struct rate_sample rs = { .prior_delivered = 0 };
 	u32 prior_snd_una = tp->snd_una;
 	u32 ack_seq = TCP_SKB_CB(skb)->seq;
 	u32 ack = TCP_SKB_CB(skb)->ack_seq;
@@ -3632,15 +3599,8 @@ static int tcp_ack(struct sock *sk, const struct sk_buff *skb, int flag)
 	int prior_packets = tp->packets_out;
 	const int prior_unsacked = tp->packets_out - tp->sacked_out;
 	int acked = 0; /* Number of packets newly acked */
-	u32 prior_delivered = tp->delivered;
-	u32 prior_lost = tp->lost;
-	u32 delivered;
-	u32 lost;
 
 	sack_state.first_sackt.v64 = 0;
-	sack_state.rate = &rs;
-	rs.prior_in_flight = tcp_packets_in_flight(tp);
-	tcp_mstamp_refresh(tp);
 
 	/* We very likely will need to access write queue head. */
 	prefetchw(sk->sk_write_queue.next);
@@ -3745,15 +3705,9 @@ static int tcp_ack(struct sock *sk, const struct sk_buff *skb, int flag)
 	if (tp->tlp_high_seq)
 		tcp_process_tlp_ack(sk, ack, flag);
 
-	/* Generate a delivery-rate sample and run congestion control.
-	 * BBR consumes the sample in cong_control; other algorithms
-	 * fall back to the classic cong_avoid path (gate preserved).
-	 */
-	delivered = tp->delivered - prior_delivered;
-	lost = tp->lost - prior_lost;
-	tcp_rate_gen(sk, delivered, lost,
-		     !!(flag & FLAG_SACK_RENEGING), &rs);
-	tcp_cong_control(sk, ack, acked, flag, &rs);
+	/* Advance cwnd if state allows */
+	if (tcp_may_raise_cwnd(sk, flag))
+		tcp_cong_avoid(sk, ack, acked);
 
 	if ((flag & FLAG_FORWARD_PROGRESS) || !(flag & FLAG_NOT_DUP)) {
 		struct dst_entry *dst = __sk_dst_get(sk);
